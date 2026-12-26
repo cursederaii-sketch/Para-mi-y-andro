@@ -3076,6 +3076,177 @@ document.body.insertAdjacentHTML('beforeend',h);
   }
 })();</script>
 
+<!-- ===== Seguir viendo, buscador, ruleta, resumen y recuerdo ===== -->
+<style>
+  .nx { margin: 0 0 18px; padding: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; }
+  .nx h2 { font-size: 22px; font-style: italic; margin-bottom: 10px; }
+  .nx-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; }
+  .nx-c { flex: 0 0 132px; display: grid; gap: 6px; align-content: start; font-size: 13px; }
+  .nx-c img, .nx-ph { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 12px; background: var(--rose-soft); }
+  .nx-c b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .nx-c a, .nx-go { text-decoration: none; text-align: center; }
+  .nx-line { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .nx-mem { display: flex; gap: 14px; align-items: center; }
+  .nx-mem img { width: 90px; height: 90px; object-fit: cover; border-radius: 12px; cursor: zoom-in; }
+  .nx-mem p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow: auto; }
+  #nxQ { flex: 1 1 200px; width: auto; }
+  .nx-dlg { text-align: center; overflow: auto; }
+  .nx-dlg .nx-big { display: block; max-width: 100%; max-height: 50vh; margin: 0 auto 12px; border-radius: 16px; }
+  .nx-dlg .nx-line { justify-content: center; margin-top: 14px; }
+  #nxYear { width: min(640px, calc(100% - 24px)); text-align: left; }
+  .nx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+  .nx-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; cursor: zoom-in; }
+  .nx-hide { display: none !important; }
+</style>
+<script>(function(){
+  const main = document.querySelector('.main'), bar = document.querySelector('.bar');
+  if (!main || !bar) return;
+  const card = () => { const s = el('section', 'nx'); s.hidden = true; return s; };
+  const btn = (t, fn, cls) => { const b = el('button', cls || 'ghost', t); b.type = 'button'; b.onclick = fn; return b; };
+  const link = (t, url, cls) => { const a = el('a', cls, t); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };
+  const pic = (src, cls) => { if (!src) return el('div', 'nx-ph'); const i = el('img', cls); i.src = src; i.alt = ''; return i; };
+  const name = i => i.title || domainOf(i.url);
+  const dialog = (id, label) => { const d = el('dialog', 'nx-dlg'); d.id = id; d.setAttribute('aria-label', label); document.body.appendChild(d); return d; };
+
+  const mem = card(), cont = card();
+  main.prepend(mem, cont);
+
+  /* 1. Seguir viendo */
+  function renderCont() {
+    const list = items.filter(i => !i.isText && i.epTotal && jkSlug(i.url) && epSet(i).size > 0 && epSet(i).size < i.epTotal);
+    cont.hidden = !list.length;
+    cont.innerHTML = '';
+    const row = el('div', 'nx-row');
+    list.forEach(i => {
+      const seen = epSet(i);
+      let n = 1; while (seen.has(n)) n++;
+      if (n > i.epTotal) return;
+      const c = el('div', 'nx-c');
+      const go = link('▶ Capítulo ' + n, epUrl(i, n), 'btn nx-go');
+      go.onclick = () => markSeen(i.id, n);
+      c.append(pic(i.image), el('b', null, name(i)), el('span', null, seen.size + ' de ' + i.epTotal), go, btn('Ver todos', () => openEps(i.id)));
+      row.appendChild(c);
+    });
+    cont.append(el('h2', null, 'Seguir viendo'), row);
+  }
+
+  /* 2. Buscador */
+  const q = el('input'); q.id = 'nxQ'; q.type = 'search'; q.placeholder = 'Buscar por título o nota…'; q.setAttribute('aria-label', 'Buscar');
+  bar.prepend(q);
+  const none = el('p', 'empty', 'No hay nada con esa búsqueda.'); none.hidden = true;
+  $('sections').after(none);
+  const norm = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function search() {
+    const t = norm(q.value.trim());
+    let total = 0;
+    document.querySelectorAll('#sections .item').forEach(n => {
+      const text = [...n.querySelectorAll('.title, .note, .desc')].map(x => x.textContent).join(' ');
+      const ok = !t || norm(text).includes(t);
+      n.classList.toggle('nx-hide', !ok);
+      if (ok) total++;
+    });
+    document.querySelectorAll('#sections .list').forEach(l => {
+      const empty = !!t && !l.querySelector('.item:not(.nx-hide)');
+      l.classList.toggle('nx-hide', empty);
+      if (l.previousElementSibling && l.previousElementSibling.classList.contains('sub2')) l.previousElementSibling.classList.toggle('nx-hide', empty);
+    });
+    document.querySelectorAll('#sections .section').forEach(s => s.classList.toggle('nx-hide', !!t && !s.querySelector('.item:not(.nx-hide)')));
+    none.hidden = !t || total > 0;
+  }
+  q.addEventListener('input', search);
+
+  /* 3. Ruleta */
+  const rou = dialog('nxRou', 'Ruleta para esta noche');
+  let last = null, spin = null;
+  function roulette() {
+    clearInterval(spin);
+    const pool = items.filter(i => !i.seen && !i.isText && (!maxMin || (i.duration && i.duration <= maxMin)));
+    rou.innerHTML = '';
+    if (!rou.open) rou.showModal();
+    if (!pool.length) { rou.append(el('p', null, 'No hay nada pendiente con ese filtro.'), btn('Cerrar', () => rou.close())); return; }
+    const others = pool.filter(i => i.id !== last);
+    const from = others.length ? others : pool;
+    const win = from[Math.floor(Math.random() * from.length)];
+    last = win.id;
+    const stage = el('div'); rou.append(el('h2', null, 'Esta noche…'), stage);
+    const show = i => { stage.innerHTML = ''; if (i.image) stage.appendChild(pic(i.image, 'nx-big')); stage.appendChild(el('h2', null, name(i))); };
+    const end = () => {
+      show(win);
+      const act = el('div', 'nx-line');
+      act.append(link('Ver ahora', win.url, 'btn nx-go'), btn('Otra opción', roulette), btn('Cerrar', () => rou.close()));
+      rou.append(el('p', null, CAT_LABELS[win.category] || win.category), act);
+    };
+    let k = 0;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return end();
+    spin = setInterval(() => { if (++k > 12) { clearInterval(spin); end(); } else show(pool[k % pool.length]); }, 110);
+  }
+  rou.addEventListener('close', () => clearInterval(spin));
+  const old = $('pickBtn'), pick = old.cloneNode(true);
+  old.replaceWith(pick);
+  pick.onclick = roulette;
+
+  /* 4. Resumen del año (en enero muestra el anterior) */
+  const thisYear = () => new Date().getFullYear();
+  const defYear = () => Math.max(2026, new Date().getMonth() === 0 ? thisYear() - 1 : thisYear());
+  let YEAR = defYear();
+  const year = dialog('nxYear', 'Nuestro año');
+  const inYear = t => new Date(t).getFullYear() === YEAR;
+  async function summary(y) {
+    YEAR = y || defYear();
+    let baul = null;
+    try { baul = Object.values((await db.ref('paraVer/baul').once('value')).val() || {}).filter(e => inYear(e.createdAt)); } catch {}
+    const list = items.filter(i => !i.isText && inYear(i.addedAt)), seen = list.filter(i => i.seen);
+    const mins = seen.reduce((a, i) => a + (Number(i.duration) || 0), 0);
+    year.innerHTML = '';
+    const years = el('div', 'nx-line');
+    const first = Math.min(2026, ...items.map(i => i.addedAt ? new Date(i.addedAt).getFullYear() : 2026));
+    for (let a = first; a <= Math.max(thisYear(), 2026); a++) years.appendChild(btn(String(a), () => summary(a), a === YEAR ? 'btn' : 'ghost'));
+    year.append(years, el('h2', null, 'Nuestro ' + YEAR),
+      el('p', null, `En ${YEAR} sumaron ${list.length} cosas y ya vieron ${seen.length} de ellas` + (mins ? ` (${fmtDur(mins)} según las duraciones cargadas).` : '.')));
+    const by = {}; list.forEach(i => by[i.addedBy] = (by[i.addedBy] || 0) + 1);
+    Object.entries(by).forEach(([w, n]) => year.appendChild(el('p', null, `${w} agregó ${n}.`)));
+    const top = list.filter(i => i.rating > 0).sort((a, b) => b.rating - a.rating).slice(0, 5);
+    if (top.length) {
+      year.appendChild(el('h2', null, 'Lo mejor puntuado'));
+      top.forEach(i => year.appendChild(el('p', null, '♥'.repeat(i.rating) + '  ' + name(i))));
+    }
+    if (!baul) year.appendChild(el('p', null, 'No se pudo leer el baúl.'));
+    else {
+      year.appendChild(el('p', null, `Guardaron ${baul.length} cosas en el baúl.`));
+      const g = el('div', 'nx-grid');
+      baul.filter(e => e.type === 'dibujo' && e.image).forEach(e => { const i = pic(e.image); i.onclick = () => showImg(e.image, e.title || ''); g.appendChild(i); });
+      if (g.children.length) year.append(el('h2', null, 'Sus dibujos'), g);
+    }
+    year.appendChild(btn('Cerrar', () => year.close()));
+    if (!year.open) year.showModal();
+  }
+  const yb = btn('✦ Nuestro año', () => summary()); yb.style.margin = '0 0 18px';
+  cont.after(yb);
+
+  /* 5. Recuerdo al entrar */
+  db.ref('paraVer/baul').once('value').then(s => {
+    const all = Object.values(s.val() || {});
+    if (!all.length) return;
+    let cur = null;
+    function show() {
+      const others = all.filter(e => e !== cur);
+      cur = others.length ? others[Math.floor(Math.random() * others.length)] : all[0];
+      const e = cur, box = el('div', 'nx-mem'), body = el('div'), act = el('div', 'nx-line');
+      if (e.image) { const i = pic(e.image); i.onclick = () => showImg(e.image, e.title || ''); box.appendChild(i); }
+      body.appendChild(el('b', null, e.title || 'De ' + e.who));
+      body.appendChild(el('p', null, e.text || new Date(e.createdAt).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })));
+      if (all.length > 1) act.appendChild(btn('Otro', show));
+      act.appendChild(btn('Ocultar', () => mem.hidden = true));
+      body.appendChild(act); box.appendChild(body);
+      mem.innerHTML = ''; mem.append(el('h2', null, 'Un recuerdo'), box); mem.hidden = false;
+    }
+    show();
+  }).catch(() => {});
+
+  const prevRender = render;
+  render = function () { const r = prevRender.apply(this, arguments); renderCont(); search(); return r; };
+  renderCont();
+})();</script>
 </body>
 
 
